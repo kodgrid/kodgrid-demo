@@ -2,7 +2,7 @@
 
 A small, real Kodgrid build: a landing page with a project-request form whose submissions go into a Neon Postgres database and come straight back out in the "Latest requests" column. Nothing is faked; that list is a `SELECT` on the database.
 
-**Live:** LIVE_URL_PLACEHOLDER
+**Live:** https://kodgrid-demo.pages.dev
 
 ## What it is
 
@@ -14,11 +14,21 @@ A small, real Kodgrid build: a landing page with a project-request form whose su
 
 - Static HTML, CSS and a little vanilla JS. No framework, no build step.
 - Cloudflare Pages for hosting, with a Pages Function (`functions/api/leads.js`) as the API.
-- Neon Postgres, reached over HTTP with `@neondatabase/serverless`, which works inside a Worker without a TCP connection or pool.
+- Neon Postgres, reached over Neon's HTTPS query endpoint with plain `fetch`. No driver, no TCP connection, no pool.
 
 ## How the database is wired
 
-The function reads the connection string from the Pages environment (`DATABASE_URL`, falling back to `POSTGRES_URL` or `DATABASE_URL_UNPOOLED`) and creates one `neon()` client per request.
+The function reads the connection string from the Pages environment (`DATABASE_URL`, falling back to `POSTGRES_URL` or `DATABASE_URL_UNPOOLED`). Each query is one HTTPS `POST` to `https://<your-neon-host>/sql`, with the connection string in the `Neon-Connection-String` header and the SQL plus its parameters in the JSON body:
+
+```js
+const response = await fetch(`https://${new URL(conn).host}/sql`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'Neon-Connection-String': conn },
+  body: JSON.stringify({ query: 'INSERT INTO leads (name, email, message) VALUES ($1, $2, $3)', params: [name, email, message] }),
+});
+```
+
+That is why the build needs no `npm install`: the deployed function has zero dependencies.
 
 Schema is created on first use: `ensureSchema()` runs `CREATE TABLE IF NOT EXISTS leads (...)` before any read or write, so a brand new database needs no manual migration step.
 
@@ -32,7 +42,7 @@ CREATE TABLE leads (
 );
 ```
 
-Every query uses the `neon` tagged template, so values are sent as query parameters and never spliced into SQL text.
+Every query sends its values as parameters (`$1`, `$2`, `$3`), never spliced into the SQL text.
 
 ## Routes
 
@@ -43,15 +53,14 @@ Every query uses the `neon` tagged template, so values are sent as query paramet
 ## How it deploys
 
 1. Cloudflare Pages is connected to this repository (`main` branch).
-2. No build command; the output directory is the repository root.
-3. `functions/` is picked up automatically as Pages Functions, and `@neondatabase/serverless` is installed from `package.json` during the build.
-4. `DATABASE_URL` is set as an environment variable on the Pages project, pointing at the Neon project `kodgrid-demo`.
+2. No build command; the output directory is the repository root. Pages skips `npm install` when there is no build command, which is fine here because the function has no dependencies.
+3. `functions/` is picked up automatically as Pages Functions.
+4. `DATABASE_URL` is set as a secret in the Pages project's production environment, pointing at the Neon project `kodgrid-demo` (pooled connection string).
 5. Every push to `main` redeploys.
 
 ## Running it locally
 
 ```bash
-npm install
 npx wrangler pages dev . --binding DATABASE_URL="postgres://..."
 ```
 
@@ -63,5 +72,4 @@ Open the printed URL, submit the form, watch the row appear.
 index.html              the page: hero, form, latest requests
 styles.css              all styling
 functions/api/leads.js  Pages Function: GET list, POST insert, schema bootstrap
-package.json            the one dependency the function needs
 ```
