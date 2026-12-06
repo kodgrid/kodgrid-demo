@@ -1,4 +1,5 @@
-import { neon } from '@neondatabase/serverless';
+// Talks to Neon Postgres over its HTTP query endpoint, so the function needs no
+// driver, no TCP connection and no build step.
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -9,34 +10,49 @@ function json(body, status = 200) {
   });
 }
 
-function client(env) {
-  const connectionString = env.DATABASE_URL || env.POSTGRES_URL || env.DATABASE_URL_UNPOOLED;
-  if (!connectionString) throw new Error('DATABASE_URL is not set');
-  return neon(connectionString);
+function connectionString(env) {
+  const value = env.DATABASE_URL || env.POSTGRES_URL || env.DATABASE_URL_UNPOOLED;
+  if (!value) throw new Error('DATABASE_URL is not set');
+  return value;
 }
 
-async function ensureSchema(sql) {
-  await sql`
-    CREATE TABLE IF NOT EXISTS leads (
-      id serial PRIMARY KEY,
-      name text NOT NULL,
-      email text NOT NULL,
-      message text NOT NULL,
-      created_at timestamptz NOT NULL DEFAULT now()
-    )
-  `;
+async function query(env, text, params = []) {
+  const url = new URL(connectionString(env));
+  const response = await fetch(`https://${url.host}/sql`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Neon-Connection-String': connectionString(env),
+    },
+    body: JSON.stringify({ query: text, params }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload.message || payload.error || `Neon returned ${response.status}`);
+  }
+  return payload.rows || [];
+}
+
+async function ensureSchema(env) {
+  await query(
+    env,
+    `CREATE TABLE IF NOT EXISTS leads (
+       id serial PRIMARY KEY,
+       name text NOT NULL,
+       email text NOT NULL,
+       message text NOT NULL,
+       created_at timestamptz NOT NULL DEFAULT now()
+     )`,
+  );
 }
 
 export async function onRequestGet({ env }) {
   try {
-    const sql = client(env);
-    await ensureSchema(sql);
-    const leads = await sql`
-      SELECT id, name, message, created_at
-      FROM leads
-      ORDER BY created_at DESC
-      LIMIT 6
-    `;
+    await ensureSchema(env);
+    const leads = await query(
+      env,
+      'SELECT id, name, message, created_at FROM leads ORDER BY created_at DESC LIMIT 6',
+    );
     return json({ leads });
   } catch (error) {
     return json({ error: 'Could not load requests.', detail: error.message }, 500);
@@ -66,13 +82,12 @@ export async function onRequestPost({ request, env }) {
   }
 
   try {
-    const sql = client(env);
-    await ensureSchema(sql);
-    const rows = await sql`
-      INSERT INTO leads (name, email, message)
-      VALUES (${name}, ${email}, ${message})
-      RETURNING id, name, message, created_at
-    `;
+    await ensureSchema(env);
+    const rows = await query(
+      env,
+      'INSERT INTO leads (name, email, message) VALUES ($1, $2, $3) RETURNING id, name, message, created_at',
+      [name, email, message],
+    );
     return json({ lead: rows[0] }, 201);
   } catch (error) {
     return json({ error: 'Could not save that right now.', detail: error.message }, 500);
