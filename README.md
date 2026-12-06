@@ -1,0 +1,67 @@
+# kodgrid-demo
+
+A small, real Kodgrid build: a landing page with a project-request form whose submissions go into a Neon Postgres database and come straight back out in the "Latest requests" column. Nothing is faked; that list is a `SELECT` on the database.
+
+**Live:** LIVE_URL_PLACEHOLDER
+
+## What it is
+
+- One page: hero, a request form (name, email, what they need built), and the six latest requests.
+- The form posts JSON to `/api/leads`; the function validates it, inserts a row and returns it.
+- The page reloads the list from the same endpoint after a successful submit.
+
+## Stack
+
+- Static HTML, CSS and a little vanilla JS. No framework, no build step.
+- Cloudflare Pages for hosting, with a Pages Function (`functions/api/leads.js`) as the API.
+- Neon Postgres, reached over HTTP with `@neondatabase/serverless`, which works inside a Worker without a TCP connection or pool.
+
+## How the database is wired
+
+The function reads the connection string from the Pages environment (`DATABASE_URL`, falling back to `POSTGRES_URL` or `DATABASE_URL_UNPOOLED`) and creates one `neon()` client per request.
+
+Schema is created on first use: `ensureSchema()` runs `CREATE TABLE IF NOT EXISTS leads (...)` before any read or write, so a brand new database needs no manual migration step.
+
+```sql
+CREATE TABLE leads (
+  id serial PRIMARY KEY,
+  name text NOT NULL,
+  email text NOT NULL,
+  message text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+```
+
+Every query uses the `neon` tagged template, so values are sent as query parameters and never spliced into SQL text.
+
+## Routes
+
+- `GET /` — the page.
+- `GET /api/leads` — the six latest requests as JSON.
+- `POST /api/leads` — validates and inserts one request; `201` with the row, or `400` with a readable error.
+
+## How it deploys
+
+1. Cloudflare Pages is connected to this repository (`main` branch).
+2. No build command; the output directory is the repository root.
+3. `functions/` is picked up automatically as Pages Functions, and `@neondatabase/serverless` is installed from `package.json` during the build.
+4. `DATABASE_URL` is set as an environment variable on the Pages project, pointing at the Neon project `kodgrid-demo`.
+5. Every push to `main` redeploys.
+
+## Running it locally
+
+```bash
+npm install
+npx wrangler pages dev . --binding DATABASE_URL="postgres://..."
+```
+
+Open the printed URL, submit the form, watch the row appear.
+
+## Structure
+
+```
+index.html              the page: hero, form, latest requests
+styles.css              all styling
+functions/api/leads.js  Pages Function: GET list, POST insert, schema bootstrap
+package.json            the one dependency the function needs
+```

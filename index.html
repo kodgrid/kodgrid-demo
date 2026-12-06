@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Kodgrid — websites, web apps and templates</title>
+<meta name="description" content="Kodgrid builds business websites, e-commerce stores, dashboards and ready-made templates." />
+<link rel="stylesheet" href="/styles.css" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23FF6B2C'/%3E%3C/svg%3E" />
+</head>
+<body>
+<main>
+  <header class="top">
+    <div class="mark">K</div>
+    <span class="brand">Kodgrid</span>
+    <a class="site" href="https://kodgrid-site.vercel.app/">kodgrid-site.vercel.app</a>
+  </header>
+
+  <section class="hero">
+    <h1>Websites that do the work.</h1>
+    <p>
+      Kodgrid builds business sites, e-commerce stores, dashboards and ready-made
+      templates. Tell us what you need and it lands in our queue instantly.
+    </p>
+    <ul class="pills">
+      <li>Business sites</li>
+      <li>E-commerce</li>
+      <li>Dashboards</li>
+      <li>Templates</li>
+    </ul>
+  </section>
+
+  <section class="grid">
+    <div>
+      <h2>Start a project</h2>
+      <form class="card form" id="lead-form">
+        <div class="row">
+          <label><span>Name</span><input name="name" required maxlength="120" placeholder="Your name" /></label>
+          <label><span>Email</span><input name="email" type="email" required maxlength="160" placeholder="you@company.com" /></label>
+        </div>
+        <label>
+          <span>What do you need built?</span>
+          <textarea name="message" required rows="4" maxlength="2000" placeholder="A five page site for a dental clinic, with booking."></textarea>
+        </label>
+        <div class="actions">
+          <button type="submit" id="submit">Send request</button>
+          <p class="ok" id="ok" hidden>Saved. It is in the list.</p>
+          <p class="bad" id="error" hidden></p>
+        </div>
+      </form>
+    </div>
+
+    <div>
+      <h2>Latest requests</h2>
+      <p class="empty" id="empty">Loading…</p>
+      <ul class="leads" id="leads"></ul>
+    </div>
+  </section>
+
+  <footer>
+    <span>Kodgrid — built on Cloudflare Pages, Neon Postgres and the Neon serverless driver.</span>
+    <a href="https://github.com/kodgrid/kodgrid-demo">Source</a>
+  </footer>
+</main>
+
+<script>
+  const list = document.getElementById('leads');
+  const empty = document.getElementById('empty');
+  const form = document.getElementById('lead-form');
+  const ok = document.getElementById('ok');
+  const errorEl = document.getElementById('error');
+  const submit = document.getElementById('submit');
+
+  function render(leads) {
+    list.innerHTML = '';
+    if (!leads || leads.length === 0) {
+      empty.textContent = 'Nothing here yet. Send the first one.';
+      empty.hidden = false;
+      return;
+    }
+    empty.hidden = true;
+    for (const lead of leads) {
+      const li = document.createElement('li');
+      const who = document.createElement('div');
+      who.className = 'who';
+      const name = document.createElement('strong');
+      name.textContent = lead.name;
+      const time = document.createElement('time');
+      time.textContent = new Date(lead.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+      who.append(name, time);
+      const p = document.createElement('p');
+      p.textContent = lead.message;
+      li.append(who, p);
+      list.append(li);
+    }
+  }
+
+  async function load() {
+    try {
+      const response = await fetch('/api/leads');
+      if (!response.ok) throw new Error('Could not load requests.');
+      const data = await response.json();
+      render(data.leads);
+    } catch (error) {
+      empty.textContent = error.message;
+      empty.hidden = false;
+    }
+  }
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    ok.hidden = true;
+    errorEl.hidden = true;
+
+    const payload = Object.fromEntries(new FormData(form).entries());
+    try {
+      const response = await fetch('/api/leads', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Something went wrong.');
+      form.reset();
+      ok.hidden = false;
+      await load();
+    } catch (error) {
+      errorEl.textContent = error.message;
+      errorEl.hidden = false;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+
+  load();
+</script>
+</body>
+</html>
